@@ -1,0 +1,52 @@
+server:
+  http_listen_port: 9080
+  grpc_listen_port: 0
+
+positions:
+  filename: /tmp/positions.yaml
+
+clients:
+  - url: http://loki:3100/loki/api/v1/push
+
+scrape_configs:
+  # Scrape all Docker container json log files
+  - job_name: docker-containers
+    static_configs:
+      - targets:
+          - localhost
+        labels:
+          job: docker
+          __path__: /var/lib/docker/containers/*/*-json.log
+
+    pipeline_stages:
+      # 1. Unwrap the Docker json log envelope: {"log":"...","stream":"...","time":"..."}
+      - json:
+          expressions:
+            output: log
+            stream: stream
+            time: time
+
+      # 2. Pull the container id from the file path and attach it as a label
+      - regex:
+          source: filename
+          expression: '/var/lib/docker/containers/(?P<container_id>[^/]+)/.*-json\.log'
+      - labels:
+          stream:
+          container_id:
+
+      # 3. The application already logs JSON — parse it to label by acs_app/level
+      - json:
+          expressions:
+            acs_app: acs_app
+            level: level
+          source: output
+      - labels:
+          acs_app:
+          level:
+
+      # 4. Use the original timestamp and the unwrapped message as the log line
+      - timestamp:
+          source: time
+          format: RFC3339Nano
+      - output:
+          source: output
